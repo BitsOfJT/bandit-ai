@@ -22,7 +22,7 @@ from prompt_toolkit.formatted_text import HTML
 from prompt_toolkit.history import InMemoryHistory
 
 from bandit_cli.cloud import print_cloud_catalog, print_cloud_tags
-from bandit_cli.config import MODEL_NAME_RE, RuntimeConfig
+from bandit_cli.config import RuntimeConfig, is_valid_model_name
 from bandit_cli.personas import PERSONALITY_PRESETS
 from bandit_cli.providers.base import ChatChunk, ChatOptions, ModelInfo, Provider, ToolCall
 from bandit_cli.providers.ollama import OllamaProvider
@@ -570,9 +570,9 @@ class BanditApp:
             self.cmd_models("")
             return
         target = self._resolve_model_arg(arg)
-        if not MODEL_NAME_RE.match(target):
+        if not is_valid_model_name(target):
             console.print(
-                "\n[red]Invalid model name. Use only letters, numbers, :, _, ., /, -[/]\n"
+                "\n[red]Invalid model name. Use only letters, numbers, :, _, ., /, - (no '..', '//', or leading/trailing '/').[/]\n"
             )
             return
         self.config.model = target
@@ -588,7 +588,7 @@ class BanditApp:
         if not arg:
             print_cloud_catalog()
         else:
-            if not MODEL_NAME_RE.match(arg):
+            if not is_valid_model_name(arg):
                 console.print("\n[red]Invalid model name.[/]\n")
                 return
             print_cloud_tags(arg)
@@ -596,6 +596,11 @@ class BanditApp:
     def cmd_pull(self, arg: str) -> None:
         if not arg:
             console.print("\n[red]Usage: /pull <model_name>[/]\n")
+            return
+        if not is_valid_model_name(arg):
+            console.print(
+                "\n[red]Invalid model name. Use only letters, numbers, :, _, ., /, - (no '..', '//', or leading/trailing '/').[/]\n"
+            )
             return
         provider = self.router.get()
         if not provider.supports_pull():

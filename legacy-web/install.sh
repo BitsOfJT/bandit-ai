@@ -1,17 +1,15 @@
 #!/bin/sh
-# Bandit AI CLI installer.
+# Legacy Bandit AI Go CLI installer (DEPRECATED — current Bandit CLI is Python-based;
+# prefer `brew install BitsOfJT/bandit/bandit` or `uv tool install bandit-ai-cli`).
 #
-#   curl -fsSL https://raw.githubusercontent.com/BitsOfJT/bandit-ai/main/install.sh | sh
-#
-# Downloads the correct pre-built `bandit` binary from the latest GitHub
-# release and installs it onto your PATH. Because curl (unlike a browser)
-# does NOT set the macOS quarantine flag, the binary runs without tripping
-# Gatekeeper.
+# Downloads the pre-built `bandit` binary from a GitHub release, verifies its
+# SHA-256 checksum (fail-closed), and installs it onto your PATH.
 #
 # Environment overrides:
 #   BANDIT_INSTALL_DIR   install location (default: /usr/local/bin, falling
 #                        back to $HOME/.local/bin if that is not writable)
 #   BANDIT_VERSION       release tag to install (default: latest release)
+#   BANDIT_SHA256        optional expected SHA-256 hex digest (overrides checksums.txt)
 set -eu
 
 REPO="BitsOfJT/bandit-ai"
@@ -60,7 +58,23 @@ else
 	[ -n "$tag" ] || die "could not determine the latest release tag."
 fi
 
+case "$tag" in
+	*[!A-Za-z0-9._-]*|"")
+		die "invalid release tag: '$tag'" ;;
+esac
+
 url="https://github.com/$REPO/releases/download/$tag/$asset"
+checksums_url="https://github.com/$REPO/releases/download/$tag/checksums.txt"
+
+sha256_file() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		sha256sum "$1" | awk '{print $1}'
+	elif command -v shasum >/dev/null 2>&1; then
+		shasum -a 256 "$1" | awk '{print $1}'
+	else
+		die "neither sha256sum nor shasum is available; refusing unverified install."
+	fi
+}
 
 # --- choose install dir ------------------------------------------------------
 install_dir="${BANDIT_INSTALL_DIR:-/usr/local/bin}"
@@ -76,16 +90,38 @@ if [ ! -d "$install_dir" ] || [ ! -w "$install_dir" ]; then
 	fi
 fi
 
-# --- download & install ------------------------------------------------------
+# --- download, verify SHA-256, & install -------------------------------------
 tmp="$(mktemp)"
-trap 'rm -f "$tmp"' EXIT INT TERM
+checksums_tmp="$(mktemp)"
+trap 'rm -f "$tmp" "$checksums_tmp"' EXIT INT TERM
+
 info "Downloading ${BOLD}$asset${RESET} from $tag..."
 curl -fsSL -o "$tmp" "$url" || die "download failed: $url"
+
+if [ "${BANDIT_SHA256:-}" != "" ]; then
+	expected_sha="$(printf '%s' "$BANDIT_SHA256" | tr '[:upper:]' '[:lower:]')"
+else
+	info "Verifying SHA-256 checksum against checksums.txt..."
+	curl -fsSL -o "$checksums_tmp" "$checksums_url" || die "could not download checksums.txt ($checksums_url); refusing unverified binary. Set BANDIT_SHA256 to pin a known digest."
+	expected_sha="$(awk -v target="$asset" '$2 == target || $2 == ("./" target) || $2 == ("*" target) { print tolower($1); exit }' "$checksums_tmp")"
+	[ -n "$expected_sha" ] || die "no SHA-256 entry for '$asset' in checksums.txt; refusing unverified binary."
+fi
+
+case "$expected_sha" in
+	*[!0-9a-f]*) die "invalid expected SHA-256 digest: '$expected_sha'" ;;
+esac
+[ "${#expected_sha}" -eq 64 ] || die "expected SHA-256 digest must be 64 hex characters."
+
+actual_sha="$(sha256_file "$tmp" | tr '[:upper:]' '[:lower:]')"
+[ "$actual_sha" = "$expected_sha" ] || die "SHA-256 mismatch for $asset! expected=$expected_sha actual=$actual_sha"
+info "SHA-256 verified ($actual_sha)."
+
 chmod 0755 "$tmp"
 
 dest="$install_dir/$BIN_NAME"
 info "Installing to ${BOLD}$dest${RESET}..."
 $use_sudo mv "$tmp" "$dest" || die "could not move binary to $dest"
+rm -f "$checksums_tmp"
 trap - EXIT INT TERM
 
 # --- done --------------------------------------------------------------------

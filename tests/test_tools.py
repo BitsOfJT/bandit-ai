@@ -36,12 +36,29 @@ def test_rejects_file_scheme():
         "169.254.169.254",  # link-local / cloud metadata
         "224.0.0.1",  # multicast
         "100.64.0.1",  # CGNAT / RFC 6598 (e.g. AWS PrivateLink ENIs)
+        "fec0::1",  # deprecated IPv6 site-local
+        "::ffff:127.0.0.1",  # IPv4-mapped loopback
     ],
 )
 def test_blocks_internal_addresses(monkeypatch, ip):
     monkeypatch.setattr(socket, "getaddrinfo", _fake_getaddrinfo({"internal.test": ip}))
     with pytest.raises(FetchError, match="blocked"):
         fetch_url("http://internal.test/")
+
+
+def test_blocks_if_any_resolved_ip_is_internal(monkeypatch):
+    real = socket.getaddrinfo
+
+    def multi_addr(host, port, family=0, type=0, proto=0, flags=0):
+        if host == "dual.test":
+            return real("93.184.216.34", port, family, type, proto, flags) + real(
+                "127.0.0.1", port, family, type, proto, flags
+            )
+        return real(host, port, family, type, proto, flags)
+
+    monkeypatch.setattr(socket, "getaddrinfo", multi_addr)
+    with pytest.raises(FetchError, match="blocked"):
+        fetch_url("http://dual.test/")
 
 
 def test_blocks_redirect_to_private(monkeypatch):

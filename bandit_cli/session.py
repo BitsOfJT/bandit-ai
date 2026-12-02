@@ -68,9 +68,9 @@ class Session:
 
 
 def sessions_dir() -> Path:
-    """Return ~/.bandit_ai/sessions, creating it if needed."""
+    """Return ~/.bandit_ai/sessions, creating it with mode 0o700 if needed."""
     path = Path.home() / ".bandit_ai" / "sessions"
-    path.mkdir(parents=True, exist_ok=True)
+    path.mkdir(parents=True, mode=0o700, exist_ok=True)
     return path
 
 
@@ -81,12 +81,20 @@ def new_session_id() -> str:
 
 
 def save_session(session: Session) -> Path:
-    """Write a session to disk. Returns the file path."""
+    """Write a session to disk atomically with mode 0o600. Returns the file path."""
     path = sessions_dir() / f"{session.id}.json"
     payload = json.dumps(session.to_dict(), indent=2)
-    # Write then chmod — atomic-enough for a local CLI tool.
-    path.write_text(payload, encoding="utf-8")
-    os.chmod(path, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    file_obj = None
+    try:
+        os.fchmod(fd, 0o600)
+        file_obj = os.fdopen(fd, "w", encoding="utf-8")
+    except Exception:
+        if file_obj is None:
+            os.close(fd)
+        raise
+    with file_obj:
+        file_obj.write(payload)
     return path
 
 

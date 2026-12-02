@@ -54,8 +54,11 @@ _NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 
 def _blocked_ip(ip_str: str) -> bool:
-    """True if `ip_str` is loopback/private/link-local/multicast/reserved."""
+    """True if `ip_str` is loopback/private/link-local/site-local/non-global/reserved."""
     ip = ipaddress.ip_address(ip_str)
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        if _blocked_ip(str(ip.ipv4_mapped)):
+            return True
     return (
         ip.is_loopback
         or ip.is_private
@@ -63,23 +66,28 @@ def _blocked_ip(ip_str: str) -> bool:
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
+        or getattr(ip, "is_site_local", False)
+        or not ip.is_global
         or ip in _CGNAT
         or ip in _NAT64
     )
 
 
 def _resolve_pinned(host: str) -> str:
-    """Resolve `host` once and return a validated (non-internal) IP."""
+    """Resolve `host` once, verify all returned IPs, and return a validated IP."""
     try:
         infos = socket.getaddrinfo(host, None)
     except socket.gaierror as exc:
         raise FetchError(f"could not resolve host: {host}") from exc
     if not infos:
         raise FetchError(f"could not resolve host: {host}")
-    ip = infos[0][4][0]
-    if _blocked_ip(ip):
-        raise FetchError(f"refusing to fetch internal/blocked address: {ip}")
-    return ip
+    resolved_ips: list[str] = []
+    for info in infos:
+        ip = info[4][0]
+        if _blocked_ip(ip):
+            raise FetchError(f"refusing to fetch internal/blocked address: {ip}")
+        resolved_ips.append(ip)
+    return resolved_ips[0]
 
 
 @contextlib.contextmanager
@@ -166,7 +174,10 @@ def fetch_url(url: str, transport: httpx.BaseTransport | None = None) -> str:
 
         with _dns_pin(parts.hostname, ip):
             with httpx.Client(
-                timeout=TIMEOUT_SECONDS, follow_redirects=False, transport=transport
+                timeout=TIMEOUT_SECONDS,
+                follow_redirects=False,
+                trust_env=False,
+                transport=transport,
             ) as client:
                 with client.stream("GET", current) as response:
                     if response.is_redirect:

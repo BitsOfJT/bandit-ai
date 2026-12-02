@@ -37,8 +37,16 @@ DEFAULT_TEMPERATURE = 0.7
 DEFAULT_TOP_P = 0.9
 DEFAULT_NUM_CTX = 2048  # mainly used by Ollama
 
-# Model names must look like real model IDs (security: no weird injection)
-MODEL_NAME_RE = re.compile(r"^[a-zA-Z0-9_:./-]+$")
+# Model names must look like real model IDs (security: no path traversal or injection).
+# Rejects `..`, leading/trailing `/`, empty segments (`//`), and standalone `.` segments.
+MODEL_NAME_RE = re.compile(
+    r"^(?!.*\.\.)(?!.*//)(?!/)(?!.*/$)(?!(?:.*/)?\.(?:/|$))[a-zA-Z0-9_:./-]+$"
+)
+
+
+def is_valid_model_name(name: str) -> bool:
+    """Return True if `name` is a safe model identifier without path traversal."""
+    return bool(name) and bool(MODEL_NAME_RE.match(name))
 
 # Sessions directory under the user's home folder
 SESSIONS_DIRNAME = ".bandit_ai/sessions"
